@@ -391,6 +391,7 @@ const map = L.map('map', {
 
 // Vector geometry is redrawn at every zoom, including Leaflet zoom 19.
 // OpenFreeMap's source tiles stop at z14; this is vector overzoom, not raster enlargement.
+if (L.maplibreGL && window.maplibregl && document.createElement('canvas').getContext('webgl2')) {
 const baseLayer = L.maplibreGL({
   style: 'https://tiles.openfreemap.org/styles/positron',
   maxZoom: MAP_MAX_ZOOM,
@@ -424,6 +425,12 @@ basemap.on('style.load', () => {
     basemap.setPaintProperty('building', 'fill-outline-color', '#d6d6d6');
   }
 });
+} else {
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+  }).addTo(map);
+}
 
 map.fitBounds(MADRID_BOUNDS, {
   padding: isMobileLayout() ? [16, 16] : [20, 20],
@@ -982,6 +989,7 @@ function findTerraceFeatureById(terraceId) {
 
 /* ── Terrace selection ── */
 
+window.sunFavorites?.bind(() => selectedTerraceId, findTerraceFeatureById, selectTerraceFeature);
 function selectTerraceFeature(feature) {
   if (!feature?.properties) return;
   const terraceId = Number(feature.properties.id_terraza);
@@ -989,6 +997,7 @@ function selectTerraceFeature(feature) {
 
   selectedTerraceFeature = feature;
   selectedTerraceId = terraceId;
+  window.sunFavorites?.refresh();
   selectedRotulo = safeText(feature.properties.rotulo);
 
   searchInput.value = selectedRotulo;
@@ -1019,6 +1028,7 @@ function selectAddressResult(item) {
 
   // Clear any existing terrace selection
   selectedTerraceId      = null;
+  window.sunFavorites?.refresh();
   selectedRotulo         = null;
   selectedTerraceFeature = null;
 
@@ -1362,6 +1372,7 @@ function selectSuggestion(index) {
 
   // Fallback: select by ID when feature not yet loaded
   selectedTerraceId = item.terraza_id;
+  window.sunFavorites?.refresh();
   selectedRotulo    = getItemDisplayLabel(item);
 
   searchInput.value = selectedRotulo;
@@ -1410,6 +1421,7 @@ searchClear.addEventListener('click', () => {
   closeAC();
 
   selectedTerraceId      = null;
+  window.sunFavorites?.refresh();
   selectedRotulo         = null;
   selectedTerraceFeature = null;
 
