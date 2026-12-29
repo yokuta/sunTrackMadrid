@@ -1,0 +1,15 @@
+#st-heart{color:#103d60}#st-heart[data-saved=true] svg{fill:#df6543;stroke:#df6543}
+.st-box{box-sizing:border-box;width:min(410px,92vw);max-height:86vh;margin:auto;padding:26px 23px 20px;border:0;border-radius:26px;box-shadow:0 12px 50px #08294938;background:white;color:#103d60;font:16px/1.45 system-ui;text-align:left;overscroll-behavior:contain}
+.st-box::backdrop{background:#082c4bb0;backdrop-filter:blur(4px)}
+.st-box h2{color:#103d60;font:750 25px/1.1 system-ui;margin:12px 0 16px;letter-spacing:-.7px}
+.st-box p{margin:12px 0}.st-box button{background:none;border:0;cursor:pointer;font:600 15px system-ui;color:#12587e;min-height:44px}
+.st-box .st-x{font-size:25px;position:absolute;right:10px;top:10px;width:44px}
+.st-box .st-primary{background:#103d60;color:white;border-radius:22px;width:100%;margin:12px 0 4px;padding:12px;overflow-wrap:anywhere}
+.st-box .st-note{background:#eef6fa;border-radius:14px;padding:14px;font-size:14px}
+.st-box label,#st-scope{font-size:14px;color:#425b6c}.st-box label{display:flex;align-items:center;gap:8px;min-height:40px}
+#st-skip{width:18px;height:18px;accent-color:#103d60;flex-shrink:0}
+#st-list>div{display:flex;align-items:center;border-bottom:1px solid #dfeaf1;padding:6px 0}
+.st-box .st-open{flex:1;text-align:left;overflow-wrap:anywhere}.st-box .st-remove{color:#a03924;padding:6px}
+.st-box button:focus-visible{outline:3px solid #ef9c14}.st-box button:disabled{opacity:.55}
+.st-box input:not([type=checkbox]){width:100%;box-sizing:border-box;font:16px system-ui;border:1px solid #7195ad;border-radius:14px;padding:12px}
+#st-message{color:#963922;font-size:14px}#st-help{text-decoration:underline;font-size:14px}
