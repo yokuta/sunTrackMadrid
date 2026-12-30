@@ -20,6 +20,12 @@
   }
   try { skip.checked = localStorage.getItem(preference) === 'hide'; } catch {}
   if (!skip.checked) welcome.showModal();
+  else if (!matchMedia('(prefers-reduced-motion: reduce)').matches && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+    const badge = new Image();
+    badge.id = 'st-return'; badge.alt = ''; badge.src = 'entrada.webp';
+    badge.onload = () => document.body.append(badge);
+    badge.onanimationend = () => badge.remove();
+  }
   welcome.oncancel = dismiss;
   welcome.querySelector('.st-x').onclick = el('start').onclick = dismiss;
   panel.querySelector('.st-x').onclick = () => panel.close();

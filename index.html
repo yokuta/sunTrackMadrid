@@ -3,16 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Visor de Sombras · Terrazas</title>
-  <link rel="icon" type="image/svg+xml" href="terraza.svg">
-  <link rel="apple-touch-icon" href="terraza.png">
+  <title>SunTrack Madrid · Terrazas al sol y a la sombra</title>
+  <link rel="icon" type="image/png" href="symbol.png">
+  <link rel="apple-touch-icon" href="suntrack.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css" />
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="favoritas.css">
+  <style>
+    #map .leaflet-bottom.leaflet-left { bottom:calc(var(--sheet-peek) + 2px); }
+    #map .leaflet-control-attribution {border-radius:0 6px 6px 0}
+    #st-title {margin:0 auto;text-align:center}
+    #st-title img {display:block;margin:auto;width:min(192px,44vw,24vh);height:auto}
+    #st-return {position:fixed;top:calc(var(--top-safe,0px) + 150px);left:14px;width:104px;z-index:610;pointer-events:none;background:#fff;border-radius:20px;box-shadow:0 4px 20px #103d6014;animation:st-out 3.35s forwards}
+    @keyframes st-out {90%{opacity:1}100%{opacity:0;visibility:hidden}}
+    @media(min-width:720px){#st-return{left:400px;top:90px}}
+    @media(prefers-reduced-motion:reduce){#st-return{display:none}}
+  </style>
 </head>
 <body>
   <div id="map"></div>
@@ -207,8 +216,6 @@
 
   <!-- External libraries -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
-  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.0/leaflet-maplibre-gl.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 
   <!-- Main app (ES module) -->
@@ -218,8 +225,10 @@
 <!-- End Cloudflare Web Analytics -->
   <dialog class="st-box" id="st-welcome" aria-labelledby="st-title">
     <button class="st-x" aria-label="Cerrar bienvenida" type="button">×</button>
-    <img src="terraza.svg" width="62" height="62" alt="">
-    <h2 id="st-title">SunTrack Madrid</h2>
+    <h2 id="st-title"><picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="marca.png">
+      <img src="entrada.webp" width="384" height="384" alt="SunTrack Madrid">
+    </picture></h2>
     <p>¿Sol o sombra? Busca un bar o una dirección, toca una terraza y elige día y hora.</p>
     <p>Filtra por tipo de local o zonas verdes. Compara terrazas por barrio en el ranking y toca el corazón para guardar tus favoritas.</p>
     <p class="st-note"><strong>Antes de salir</strong><br>La sombra es una estimación semanal. No tiene en cuenta las nubes ni los toldos y no garantiza que haya mesas libres.</p>
@@ -250,6 +259,7 @@
     <p role="status" id="st-message"></p>
     <button id="st-help">Ver la bienvenida y el aviso</button>
   </dialog>
+  <script src="calles.js"></script>
   <script src="favoritas.js"></script>
 </body>
 </html>
