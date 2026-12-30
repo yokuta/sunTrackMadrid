@@ -389,49 +389,6 @@ const map = L.map('map', {
   zoomControl: false,
 });
 
-// Vector geometry is redrawn at every zoom, including Leaflet zoom 19.
-// OpenFreeMap's source tiles stop at z14; this is vector overzoom, not raster enlargement.
-if (L.maplibreGL && window.maplibregl && document.createElement('canvas').getContext('webgl2')) {
-const baseLayer = L.maplibreGL({
-  style: 'https://tiles.openfreemap.org/styles/positron',
-  maxZoom: MAP_MAX_ZOOM,
-  interactive: false,
-  pane: 'tilePane', // Keep the basemap below all existing Leaflet overlays.
-  attribution: '<a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> ' +
-    '&copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
-    'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
-}).addTo(map);
-
-const basemap = baseLayer.getMaplibreMap();
-basemap.on('style.load', () => {
-  // Only adjust the provider's style; terrace, shadow and location layers stay in Leaflet.
-  for (const layer of basemap.getStyle().layers) {
-    if (layer['source-layer'] === 'poi' ||
-        (layer.type === 'symbol' && layer.layout?.['icon-image'])) {
-      basemap.setLayoutProperty(layer.id, 'visibility', 'none');
-    } else if (layer.type === 'symbol' && layer['source-layer'] === 'transportation_name') {
-      basemap.setLayoutProperty(layer.id, 'text-size', 11);
-      basemap.setPaintProperty(layer.id, 'text-color', '#888888');
-      basemap.setPaintProperty(layer.id, 'text-halo-color', '#ffffff');
-      basemap.setPaintProperty(layer.id, 'text-halo-width', 1);
-    }
-  }
-
-  if (basemap.getLayer('background')) {
-    basemap.setPaintProperty('background', 'background-color', '#f5f5f5');
-  }
-  if (basemap.getLayer('building')) {
-    basemap.setPaintProperty('building', 'fill-color', '#e5e5e5');
-    basemap.setPaintProperty('building', 'fill-outline-color', '#d6d6d6');
-  }
-});
-} else {
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: MAP_MAX_ZOOM, maxNativeZoom: 19,
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
-  }).addTo(map);
-}
-
 map.fitBounds(MADRID_BOUNDS, {
   padding: isMobileLayout() ? [16, 16] : [20, 20],
   maxZoom: isMobileLayout() ? 12 : 11
@@ -444,7 +401,7 @@ async function centerMapByApproxLocation() {
   const ZOOM_FALLBACK = 15;
 
   try {
-    const res = await fetch('https://ipapi.co/json/');
+    const res = await fetch('https://ipapi.co/json/', {signal: AbortSignal.timeout(1800)});
     if (!res.ok) throw new Error('IP location failed');
     const data = await res.json();
     const lat = Number(data.latitude);
@@ -456,7 +413,7 @@ async function centerMapByApproxLocation() {
     }
 
     // Only zoom in if user is within Madrid bounds
-    if (!MADRID_BOUNDS.pad(0.8).contains(L.latLng(lat, lon))) {
+    if (!MADRID_BOUNDS.pad(0.15).contains(L.latLng(lat, lon))) {
       map.setView(madridCenter, ZOOM_FALLBACK, { animate: false });
       return;
     }
@@ -1497,6 +1454,7 @@ document.getElementById('mobile-filters-bar')?.addEventListener('scroll', () => 
     setSheetState('peek', false);
 
     await centerMapByApproxLocation();
+    window.addMadridStreets(map);
     await loadRotulosCatalog();
     await loadAddressCatalog();
     await loadTerracesGeojson();

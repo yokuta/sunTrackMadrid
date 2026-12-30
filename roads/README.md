@@ -1,0 +1,4 @@
+# Callejero gris de Madrid
+© OpenStreetMap contributors, [ODbL 1.0](https://www.openstreetmap.org/copyright). Base derivada distribuida bajo la misma [licencia](https://opendatacommons.org/licenses/odbl/1-0/). [Extracto de Madrid de Geofabrik](https://download.geofabrik.de/europe/spain/madrid.html), madrid-261229.osm.pbf. Sin nombres, edificios ni comercios.
+
+Para regenerar, instala `osmium` en un entorno Python aislado y ejecuta `python roads/build.py madrid.pbf roads` en una carpeta de salida limpia. Los binarios contienen coordenadas Mercator z18 relativas a la celda z12 (2000,1540), con deltas enteros ZigZag/varint. La cabecera de cada línea codifica el número de puntos × 4 más la clase vial (0–3). El visor usa overview.bin hasta z12 y celdas x-y.bin a partir de z13. Los límites de celda incluyen un margen para evitar cortes de trazo.
