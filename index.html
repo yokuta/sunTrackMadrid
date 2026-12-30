@@ -170,6 +170,7 @@
       <!-- Date control -->
       <div class="ctrl-section">
         <div class="ctrl-label">Fecha</div>
+        <div class="info-note" id="solar-reference" aria-live="polite"></div>
         <input id="dateInput" type="date" value="2026-01-01" min="2026-01-01" max="2035-12-31" />
       </div>
 
@@ -194,7 +195,7 @@
     </div>
   </div>
 
-  <button hidden id="retry-solar" type="button">Semana sin conexión · Reintentar</button>
+  <button hidden id="retry-solar" type="button">Reintentar carga de datos</button>
   <style>
     #retry-solar { position:fixed; z-index:2200; top:110px; left:12px; max-width:76vw;
       padding:12px 16px; background:#87290d; color:white; border:0; border-radius:20px; font-size:14px; }
@@ -228,7 +229,7 @@
   <script src="leaflet.js"></script>
 
   <!-- Main app (ES module) -->
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=parcelas"></script>
 <!-- Cloudflare Web Analytics -->
 <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "8a6f6d77c8e844b3b63d148a38901923"}'></script>
 <!-- End Cloudflare Web Analytics -->

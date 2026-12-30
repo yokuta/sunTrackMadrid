@@ -392,7 +392,7 @@
       <div class="controls">
         <div class="control-card">
           <div class="control-label">1. Fecha</div>
-          <input id="weekDateInput" type="date" min="2026-01-01" max="2026-12-31" />
+          <input id="weekDateInput" type="date" min="2026-01-01" max="2035-12-31" />
         </div>
 
         <div class="control-card">
@@ -440,22 +440,16 @@
   </div>
 
   <script type="module">
-    import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev20.0/+esm';
-
-    const BUCKET_BASE_URL = 'https://pub-048f4919d8bc472898a82c1bca238348.r2.dev/weekly_parquet';
-    const FILE_YEAR_IN_BUCKET = 2025;
-    const FILE_BASENAME = 'terrace_shadows';
-    const FILE_SUFFIX = '.parquet';
-    const TERRACES_GEOJSON_URL = './datos/terrazas.geojson';
+    import { weeklyRanking, reference, madridNow } from './js/solar.mjs?v=parcelas';
+    const TERRACES_GEOJSON_URL = './datos/puntos.json';
 
     const MIN_DATE = '2026-01-01';
-    const MAX_DATE = '2026-12-31';
+    const MAX_DATE = '2035-12-31';
 
-    let db = null;
-    let conn = null;
+    let requestId = 0;
     let terracesGeojson = null;
     let terracesById = new Map();
-    let registeredWeekAliases = new Set();
+
 
     const weekDateInput = document.getElementById('weekDateInput');
     const barrioSelect = document.getElementById('barrioSelect');
@@ -508,39 +502,9 @@
       return `${n.toFixed(1)} %`;
     }
 
-    function getIsoWeekInfo(dateString) {
-      const date = new Date(dateString + 'T00:00:00');
-      const tmp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-      const dayNum = tmp.getUTCDay() || 7;
-      tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
-
-      const isoYear = tmp.getUTCFullYear();
-      const yearStart = new Date(Date.UTC(isoYear, 0, 1));
-      const isoWeek = Math.ceil((((tmp - yearStart) / 86400000) + 1) / 7);
-
-      return { isoYear, isoWeek };
-    }
-
-    function buildWeekFileName(dateString) {
-      const { isoWeek } = getIsoWeekInfo(dateString);
-      return `${FILE_BASENAME}_${FILE_YEAR_IN_BUCKET}_W${String(isoWeek).padStart(2, '0')}${FILE_SUFFIX}`;
-    }
-
-    function buildWeekUrl(dateString) {
-      return `${BUCKET_BASE_URL}/${buildWeekFileName(dateString)}`;
-    }
-
-    function buildWeekAlias(dateString) {
-      const { isoWeek } = getIsoWeekInfo(dateString);
-      return `week_${FILE_YEAR_IN_BUCKET}_W${String(isoWeek).padStart(2, '0')}.parquet`;
-    }
-
     function getCurrentDateClamped() {
-      const now = new Date();
-      let ymd = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
-      if (ymd < MIN_DATE) ymd = MIN_DATE;
-      if (ymd > MAX_DATE) ymd = MAX_DATE;
-      return ymd;
+      const {ymd}=madridNow();
+      return ymd<MIN_DATE ? MIN_DATE : ymd>MAX_DATE ? MAX_DATE : ymd;
     }
 
     function initHourSelectors() {
@@ -631,53 +595,9 @@
       }
     }
 
-    async function initDuckDB() {
-      const bundles = duckdb.getJsDelivrBundles();
-      const bundle = await duckdb.selectBundle(bundles);
-
-      if (!bundle) {
-        throw new Error('No se pudo seleccionar un bundle de DuckDB-Wasm');
-      }
-
-      const workerUrl = URL.createObjectURL(
-        new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' })
-      );
-
-      const worker = new Worker(workerUrl);
-      const logger = new duckdb.ConsoleLogger();
-
-      db = new duckdb.AsyncDuckDB(logger, worker);
-      await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
-      URL.revokeObjectURL(workerUrl);
-
-      conn = await db.connect();
-      await conn.query(`SET enable_progress_bar = false;`);
-      await conn.query(`SET threads = 1;`);
-    }
-
-    async function ensureWeekRegistered(dateString) {
-      const alias = buildWeekAlias(dateString);
-      const url = buildWeekUrl(dateString);
-
-      if (registeredWeekAliases.has(alias)) {
-        return alias;
-      }
-
-      await db.registerFileURL(alias, url, duckdb.DuckDBDataProtocol.HTTP, true);
-      registeredWeekAliases.add(alias);
-      return alias;
-    }
-
-    function normalizeShadowPctExpr() {
-      return `CASE
-        WHEN shadow_pct IS NULL THEN NULL
-        WHEN shadow_pct <= 1 THEN LEAST(shadow_pct * 100.0, 100.0)
-        ELSE LEAST(CAST(shadow_pct AS DOUBLE), 100.0)
-      END`;
-    }
-
     async function loadRanking() {
-      if (!db || !conn || !terracesGeojson) return;
+      const request=++requestId;
+      if (!terracesGeojson) return;
 
       const weekDate = weekDateInput.value;
       const barrio = barrioSelect.value;
@@ -693,28 +613,9 @@
       try {
         setStatus('Calculando ranking semanal…');
 
-        const alias = await ensureWeekRegistered(weekDate);
-        const shadowExpr = normalizeShadowPctExpr();
-
-        const sql = `
-          SELECT
-            terraza_id,
-            COUNT(*) AS n_registros,
-            AVG(${shadowExpr}) AS avg_shadow_pct,
-            MIN(${shadowExpr}) AS min_shadow_pct,
-            MAX(${shadowExpr}) AS max_shadow_pct
-          FROM read_parquet('${alias}')
-          WHERE EXTRACT(HOUR FROM datetime) BETWEEN ${start} AND ${end}
-          GROUP BY terraza_id
-          HAVING COUNT(*) > 0
-          ORDER BY avg_shadow_pct ASC, n_registros DESC
-        `;
-
-        const result = await conn.query(sql);
-        const rows = (result.toArray ? result.toArray() : []).map(r => {
-          if (typeof r.toJSON === 'function') return r.toJSON();
-          return r;
-        });
+        const rows = await weeklyRanking(weekDate,start,end);
+        if(request!==requestId) return;
+        setStatus(reference(weekDate));
 
         const enriched = rows
           .map(row => {
@@ -752,6 +653,7 @@
         renderRanking(enriched.slice(0, 15));
 
       } catch (err) {
+        if(request!==requestId) return;
         console.error(err);
         winnerContainer.innerHTML = `<div class="empty">No se pudo calcular el ranking.</div>`;
         rankingContainer.innerHTML = '';
@@ -838,11 +740,10 @@
       try {
         weekDateInput.value = getCurrentDateClamped();
         initHourSelectors();
-        setStatus('Cargando terrazas y motor de consulta…');
+        setStatus('Cargando terrazas…');
 
         await loadTerracesGeojson();
         populateBarrioSelect();
-        await initDuckDB();
         bindEvents();
         await loadRanking();
       } catch (err) {

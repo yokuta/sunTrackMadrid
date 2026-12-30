@@ -25,7 +25,8 @@
  *  20. Boot
  */
 
-import { loadColors, loadWeek, madridNow, isoWeek } from './solar.mjs';
+import { loadColors, madridNow, weekOf, reference } from './solar.mjs?v=parcelas';
+import { loadShapes } from './parcelas.mjs';
 import { wkx, Buffer, proj4 } from './vendor.js';
 
 const ROTULOS_JSON_URL    = './datos/rotulos_terrazas_index.json';
@@ -42,8 +43,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 28; // matches SVG r="28"
 
 const MADRID_BOUNDS = L.latLngBounds([40.312, -3.888], [40.643, -3.517]);
 const MAP_MIN_ZOOM  = 10;
-const MAP_MAX_ZOOM  = 19;
-const FIT_BOUNDS_MAX_ZOOM = 19;
+const MAP_MAX_ZOOM  = 21;
+const FIT_BOUNDS_MAX_ZOOM = 21;
 
 /**
  * Type filter options: maps canonical key → display metadata + match strings.
@@ -303,14 +304,9 @@ function rowToFeature(row, rowIndex = null) {
     geometry: geom4326,
     properties: {
       terraza_id:      Number(row.terraza_id),
-      rotulo:          row.rotulo ?? '',
-      datetime:        row.datetime,
-      date:            toYMD(row.date ?? row.datetime),
-      hour:            getHourFromDatetime(row.datetime),
-      shadow_area_m2:  row.shadow_area_m2,
-      shadow_pct:      row.shadow_pct,
-      terrace_area_m2: row.terrace_area_m2,
-      building_id:     row.building_id,
+      date: dateInput.value,
+      hour: Number(hourSlider.value),
+      shadow_pct: row.shadow_pct,
     },
   };
 }
@@ -853,11 +849,11 @@ function selectTerraceFeature(feature) {
   renderTerraceInfo(feature);
   renderTerracesLayer();
 
-  // Fly to the terrace if it has point geometry
+  // A pending flyTo animation could undo the subsequent polygon fit.
   if (feature.geometry?.type === 'Point' && Array.isArray(feature.geometry.coordinates)) {
     const [lon, lat] = feature.geometry.coordinates;
     if (Number.isFinite(lon) && Number.isFinite(lat)) {
-      map.flyTo([lat, lon], Math.max(map.getZoom(), 17), { duration: 0.5 });
+      map.stop().setView([lat, lon], Math.max(map.getZoom(), 17), { animate:false });
     }
   }
 
@@ -908,7 +904,7 @@ function updateRing(pct) {
   ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - capped / 100);
   ringLabelText.innerHTML = `${capped.toFixed(0)}%<br><span>sombra</span>`;
   shadowPctVal.textContent = `${capped.toFixed(1)} %`;
-  shadowTimeNote.textContent = `${pad2(hourSlider.value)}:00 · ${dateInput.value} · ${isoWeek(dateInput.value)===53?'aprox. sem. 52':'estimación semanal'}`;
+  shadowTimeNote.textContent = `${pad2(hourSlider.value)}:00 · ${dateInput.value} · ${reference(dateInput.value)}`;
 }
 
 function clearLayer() {
@@ -969,6 +965,7 @@ retry.addEventListener('click',scheduleLoad);
 window.addEventListener('online',()=>{ if (!retry.hidden) scheduleLoad(); });
 async function refreshTerraceShadowColors(initial) {
   const day = dateInput.value, hour = Number(hourSlider.value);
+  document.getElementById('solar-reference').textContent = '';
   if (!day || !terracesGeojson) return false;
   retry.hidden = true;
   if (document.body.dataset.day !== day) {
@@ -984,7 +981,7 @@ async function refreshTerraceShadowColors(initial) {
     document.body.dataset.day = day;
     renderTerracesLayer();
     hideStatus();
-    if (isoWeek(day)===53 && !selectedTerraceId) showStatus('Semana 53 · Se usa la semana 52');
+    document.getElementById('solar-reference').textContent = reference(day);
     return true;
   } catch (error) {
     if (day !== dateInput.value || hour !== Number(hourSlider.value)) return false;
@@ -998,7 +995,7 @@ async function refreshTerraceShadowColors(initial) {
 }
 
 function getFitPadding() {
-  if (isMobileLayout()) return { paddingTopLeft: [24, 110], paddingBottomRight: [24, 320] };
+  if (isMobileLayout()) return { paddingTopLeft: [24, 110], paddingBottomRight: [24, Math.min(innerHeight * 0.55,Math.max(sheet.offsetHeight,innerHeight * 0.52)+20)] };
   return { paddingTopLeft: [400, 40], paddingBottomRight: [40, 40] };
 }
 
@@ -1021,9 +1018,10 @@ async function loadSelection() {
     noResult.style.display = 'none';
 
     updateRing(getShadowPctForTerrace(id));
-    const weekRows = await loadWeek(selectedDate);
+    clearLayer();
+    const shapes = await loadShapes(id,weekOf(selectedDate),selectedHour);
     if (id !== Number(selectedTerraceId) || selectedDate !== dateInput.value || selectedHour !== Number(hourSlider.value)) return;
-    const rows = weekRows.filter(row => row.terraza_id === id && row.hour === selectedHour);
+    const rows = shapes.map(geometry=>({geometry,terraza_id:id,shadow_pct:getShadowPctForTerrace(id)}));
 
     currentDayFeatures = rows
       .map((row, i) => { try { return rowToFeature(row, i); } catch (e) { console.error(e); return null; } })
@@ -1052,7 +1050,7 @@ async function loadSelection() {
 
     try {
       const bounds = currentLayer.getBounds();
-      if (bounds.isValid()) map.fitBounds(bounds, { ...getFitPadding(), maxZoom: FIT_BOUNDS_MAX_ZOOM });
+      if (bounds.isValid()) map.stop().fitBounds(bounds, { ...getFitPadding(), maxZoom: FIT_BOUNDS_MAX_ZOOM, animate:false });
     } catch (e) { console.error(e); }
 
     const raw = currentDayFeatures[0].properties.shadow_pct;
@@ -1066,6 +1064,7 @@ async function loadSelection() {
     currentDayFeatures = [];
     updateRing(getShadowPctForTerrace(selectedTerraceId));
     showStatus('No se pudo cargar el polígono de sombra', true);
+    retry.hidden = false;
   }
 }
 
