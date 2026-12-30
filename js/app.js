@@ -18,31 +18,22 @@
  *  13. Terrace layer rendering
  *  14. Shadow ring UI
  *  15. Terrace info card
- *  16. DuckDB engine
+ *  16. Weekly solar index
  *  17. Shadow queries
  *  18. Autocomplete search
  *  19. Controls (date, hour slider)
  *  20. Boot
  */
 
-import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev20.0/+esm';
-import wkx from 'https://esm.sh/wkx';
-import { Buffer } from 'https://esm.sh/buffer';
-
-/* ============================================================
-   1. CONSTANTS
-   ============================================================ */
-const BUCKET_BASE_URL     = 'https://pub-048f4919d8bc472898a82c1bca238348.r2.dev/weekly_parquet';
-const FILE_YEAR_IN_BUCKET = 2025;
-const FILE_BASENAME       = 'terrace_shadows';
-const FILE_SUFFIX         = '.parquet';
+import { loadColors, loadWeek, madridNow, isoWeek } from './solar.mjs';
+import { wkx, Buffer, proj4 } from './vendor.js';
 
 const ROTULOS_JSON_URL    = './datos/rotulos_terrazas_index.json';
-const ADDRESS_GEOJSON_URL = './datos/numeracionCallesMadrid_light.geojson';
-const TERRACES_GEOJSON_URL = './datos/terrazas.geojson';
+const ADDRESS_GEOJSON_URL = './datos/direcciones.json';
+const TERRACES_GEOJSON_URL = './datos/puntos.json';
 
 const MIN_DATE = '2026-01-01';
-const MAX_DATE = '2026-12-31';
+const MAX_DATE = '2035-12-31';
 
 const SOURCE_EPSG = 'EPSG:25830';
 const TARGET_EPSG = 'EPSG:4326';
@@ -71,7 +62,6 @@ const TYPE_OPTION_META = {
 /* ============================================================
    2. APPLICATION STATE
    ============================================================ */
-let db = null, conn = null;
 
 let currentLayer       = null;   // Leaflet layer for shadow polygons
 let currentDayFeatures = [];
@@ -92,7 +82,6 @@ let greenFilterActive  = false;
 let activityTypeFilter = '';
 
 let autoLoadTimeout = null;
-const registeredWeekAliases = new Set(); // tracks which parquet files are registered in DuckDB
 
 let userLocationMarker = null;
 let userLocationHalo   = null;
@@ -227,53 +216,21 @@ function getHourFromDatetime(value) {
 }
 
 /** Returns ISO week number and year for a YYYY-MM-DD string */
-function getIsoWeekInfo(dateString) {
-  const date = new Date(dateString + 'T00:00:00');
-  if (Number.isNaN(date.getTime())) throw new Error(`Fecha inválida: ${dateString}`);
-  const tmp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  const dayNum = tmp.getUTCDay() || 7;
-  tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
-  const isoYear = tmp.getUTCFullYear();
-  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
-  const isoWeek = Math.ceil((((tmp - yearStart) / 86400000) + 1) / 7);
-  return { isoYear, isoWeek };
-}
-
-/** Returns the date string for a given ISO year/week/weekday (1=Mon … 7=Sun) */
-function getIsoWeekDate(isoYear, isoWeek, isoWeekday) {
-  const simple = new Date(Date.UTC(isoYear, 0, 4 + (isoWeek - 1) * 7));
-  const dow = simple.getUTCDay() || 7;
-  simple.setUTCDate(simple.getUTCDate() - dow + isoWeekday);
-  return `${simple.getUTCFullYear()}-${pad2(simple.getUTCMonth()+1)}-${pad2(simple.getUTCDate())}`;
-}
-
-/** Maps selectedDate → Wednesday of the same ISO week in FILE_YEAR_IN_BUCKET */
-function getRepresentativeWednesdayDateForSelectedWeek(selectedDate) {
-  const { isoWeek } = getIsoWeekInfo(selectedDate);
-  return getIsoWeekDate(FILE_YEAR_IN_BUCKET, isoWeek, 3);
-}
-
-function buildWeekFileName(dateString) {
-  const { isoWeek } = getIsoWeekInfo(dateString);
-  return `${FILE_BASENAME}_${FILE_YEAR_IN_BUCKET}_W${pad2(isoWeek)}${FILE_SUFFIX}`;
-}
-
-function buildWeekUrl(dateString)   { return `${BUCKET_BASE_URL}/${buildWeekFileName(dateString)}`; }
-
-function buildWeekAlias(dateString) {
-  const { isoWeek } = getIsoWeekInfo(dateString);
-  return `week_${FILE_YEAR_IN_BUCKET}_W${pad2(isoWeek)}.parquet`;
-}
-
 function clampHour(hour) { return Math.max(6, Math.min(21, Number(hour))); }
 
 function getInitialDateAndHour() {
-  const now = new Date();
-  let ymd = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(now.getDate())}`;
-  if (ymd < MIN_DATE) ymd = MIN_DATE;
-  if (ymd > MAX_DATE) ymd = MAX_DATE;
-  return { ymd, hour: clampHour(now.getHours()) };
+  const now = madridNow();
+  return {ymd:now.ymd,hour:clampHour(now.hour)};
 }
+
+// Native back respects open panels before navigating away from the map.
+window.sunBack = () => {
+  if (window.sunFavorites?.back()) return true;
+  if (acList.classList.contains('open')) { closeAC(); searchInput.blur(); return true; }
+  if (typeFilterDropdown.classList.contains('open')) { closeTypeDropdown('mobile'); return true; }
+  if (sheetState !== 'peek') { sheetClose.click(); return true; }
+  return false;
+};
 
 /* ── Coordinate projection (EPSG:25830 → WGS84) ── */
 
@@ -337,23 +294,6 @@ function getGeometryFromRow(row, rowIndex) {
   return decodeWkbGeometry(raw);
 }
 
-function normalizeDuckRow(row) {
-  if (!row) return row;
-  if (typeof row.toJSON === 'function') return row.toJSON();
-  const obj = {};
-  for (const key of Object.keys(row)) {
-    const value = row[key];
-    obj[key] = (value && typeof value.toJSON === 'function') ? value.toJSON() : value;
-  }
-  return obj;
-}
-
-async function arrowTableToRows(table) {
-  if (!table) return [];
-  return (table.toArray ? table.toArray() : []).map(normalizeDuckRow);
-}
-
-/** Converts a DuckDB result row into a GeoJSON Feature (with reprojection) */
 function rowToFeature(row, rowIndex = null) {
   const sourceGeometry = getGeometryFromRow(row, rowIndex);
   const geom4326 = reprojectGeometry(sourceGeometry);
@@ -393,37 +333,6 @@ map.fitBounds(MADRID_BOUNDS, {
   padding: isMobileLayout() ? [16, 16] : [20, 20],
   maxZoom: isMobileLayout() ? 12 : 11
 });
-
-/* ── IP-based approximate map centering on load ── */
-async function centerMapByApproxLocation() {
-  const madridCenter = [40.4168, -3.7038];
-  const ZOOM_IP = 13;
-  const ZOOM_FALLBACK = 15;
-
-  try {
-    const res = await fetch('https://ipapi.co/json/', {signal: AbortSignal.timeout(1800)});
-    if (!res.ok) throw new Error('IP location failed');
-    const data = await res.json();
-    const lat = Number(data.latitude);
-    const lon = Number(data.longitude);
-
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      map.setView(madridCenter, ZOOM_FALLBACK, { animate: false });
-      return;
-    }
-
-    // Only zoom in if user is within Madrid bounds
-    if (!MADRID_BOUNDS.pad(0.15).contains(L.latLng(lat, lon))) {
-      map.setView(madridCenter, ZOOM_FALLBACK, { animate: false });
-      return;
-    }
-
-    map.setView([lat, lon], ZOOM_IP, { animate: false });
-  } catch (err) {
-    console.warn('IP centering fallback:', err);
-    map.setView(madridCenter, ZOOM_FALLBACK, { animate: false });
-  }
-}
 
 /* ============================================================
    6. SHEET DRAG (mobile bottom sheet)
@@ -598,6 +507,7 @@ function handleLocate() {
     ({ coords: { latitude: lat, longitude: lng } }) => {
       fabLocate.classList.remove('locating');
       hideStatus();
+      if (!MADRID_BOUNDS.pad(0.15).contains([lat,lng])) { showStatus('Estás fuera de Madrid'); return; }
       showUserLocationMarker(lat, lng);
 
       const targetZoom = 17;
@@ -628,7 +538,7 @@ fabLocate?.addEventListener('click', handleLocate);
 /** Loads the JSON index of terrace names used for autocomplete */
 async function loadRotulosCatalog() {
   try {
-    const res = await fetch(ROTULOS_JSON_URL, { cache: 'no-store' });
+    const res = await fetch(ROTULOS_JSON_URL);
     if (!res.ok) throw new Error(`Cannot read ${ROTULOS_JSON_URL}`);
     const data = await res.json();
     if (!Array.isArray(data)) throw new Error('Rótulos JSON is not an array');
@@ -653,37 +563,12 @@ async function loadRotulosCatalog() {
 /** Loads the Madrid street address GeoJSON for address search */
 async function loadAddressCatalog() {
   try {
-    const res = await fetch(ADDRESS_GEOJSON_URL, { cache: 'no-store' });
+    const res = await fetch(ADDRESS_GEOJSON_URL);
     if (!res.ok) throw new Error(`Cannot read ${ADDRESS_GEOJSON_URL}`);
     const data = await res.json();
-    if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
-      throw new Error('Invalid address GeoJSON');
-    }
-
-    addressCatalog = data.features.map((feature, idx) => {
-      const props  = feature?.properties || {};
-      const coords = feature?.geometry?.coordinates;
-
-      if (!Array.isArray(coords) || coords.length < 2 ||
-          !Number.isFinite(Number(coords[0])) || !Number.isFinite(Number(coords[1]))) {
-        return null;
-      }
-
-      const display = String(props.d || '').trim();
-      const search  = normalizeText(props.b || props.d || '');
-      if (!display || !search) return null;
-
-      return {
-        type: 'address',
-        id: `addr_${idx}`,
-        display_label: display,
-        search_label: search,
-        lon: Number(coords[0]),
-        lat: Number(coords[1]),
-        _search_blob: search
-      };
-    }).filter(Boolean);
-
+    addressCatalog = data.map(([label,lon,lat]) => ({
+      type:'address',display_label:label,lon,lat,_search_blob:normalizeText(label)
+    }));
   } catch (err) {
     console.error(err);
     showStatus('No se pudo cargar el callejero', true);
@@ -693,7 +578,7 @@ async function loadAddressCatalog() {
 /** Loads the terrace points GeoJSON layer */
 async function loadTerracesGeojson() {
   try {
-    const res = await fetch(TERRACES_GEOJSON_URL, { cache: 'no-store' });
+    const res = await fetch(TERRACES_GEOJSON_URL);
     if (!res.ok) throw new Error(`Cannot read ${TERRACES_GEOJSON_URL}`);
     const data = await res.json();
     if (!data || data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
@@ -701,7 +586,6 @@ async function loadTerracesGeojson() {
     }
     terracesGeojson = data;
     buildTypeDropdownOptions();
-    renderTerracesLayer();
   } catch (err) {
     console.error(err);
     showStatus('No se pudo cargar la capa de terrazas', true);
@@ -879,7 +763,7 @@ function getShadowPctForTerrace(terraceId) {
   if (raw === null || raw === undefined) return null;
   const n = Number(raw);
   if (!Number.isFinite(n)) return null;
-  return n <= 1 ? n * 100 : n; // handle both 0–1 and 0–100 ranges
+  return n;
 }
 
 /**
@@ -897,6 +781,7 @@ function getSunBucketFromShadowPct(pct) {
 function getMarkerFillColor(feature) {
   const terraceId = Number(feature?.properties?.id_terraza);
   const pct = getShadowPctForTerrace(terraceId);
+  if (pct === null) return '#858b90';
   const bucket = getSunBucketFromShadowPct(pct);
 
   const colors = ['#2f6fb3', '#6fa8dc', '#f4b942', '#d8572a'];
@@ -1023,7 +908,7 @@ function updateRing(pct) {
   ringFill.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - capped / 100);
   ringLabelText.innerHTML = `${capped.toFixed(0)}%<br><span>sombra</span>`;
   shadowPctVal.textContent = `${capped.toFixed(1)} %`;
-  shadowTimeNote.textContent = `${pad2(hourSlider.value)}:00 · ${dateInput.value}`;
+  shadowTimeNote.textContent = `${pad2(hourSlider.value)}:00 · ${dateInput.value} · ${isoWeek(dateInput.value)===53?'aprox. sem. 52':'estimación semanal'}`;
 }
 
 function clearLayer() {
@@ -1079,70 +964,36 @@ function renderTerraceInfo(feature) {
 /* ============================================================
    16. DUCKDB ENGINE
    ============================================================ */
-async function initDuckDB() {
-  try {
-    showStatus('Cargando datos…', false, true);
-    const JSDELIVR_BUNDLES = duckdb.getJsDelivrBundles();
-    const bundle = await duckdb.selectBundle(JSDELIVR_BUNDLES);
-    if (!bundle) throw new Error('No DuckDB bundle found');
-
-    const workerUrl = URL.createObjectURL(
-      new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' })
-    );
-
-    const worker = new Worker(workerUrl);
-    db = new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(), worker);
-    await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
-    URL.revokeObjectURL(workerUrl);
-
-    conn = await db.connect();
-    await conn.query(`SET enable_progress_bar = false;`);
-    await conn.query(`SET threads = 1;`);
-    hideStatus();
-  } catch (err) {
-    showStatus('Error inicializando el motor de datos', true);
-    console.error(err);
+const retry = document.getElementById('retry-solar');
+retry.addEventListener('click',scheduleLoad);
+window.addEventListener('online',()=>{ if (!retry.hidden) scheduleLoad(); });
+async function refreshTerraceShadowColors(initial) {
+  const day = dateInput.value, hour = Number(hourSlider.value);
+  if (!day || !terracesGeojson) return false;
+  retry.hidden = true;
+  if (document.body.dataset.day !== day) {
+    shadowByTerraceId.clear(); clearLayer(); updateRing(null);
+    if (terracesLayer) renderTerracesLayer();
+    showStatus('Cargando semana…', false, true);
   }
-}
-
-/** Registers a weekly parquet file with DuckDB (only once per alias) */
-async function ensureWeekRegistered(dateString) {
-  if (!db) throw new Error('DuckDB not initialized');
-  const alias = buildWeekAlias(dateString);
-  const url   = buildWeekUrl(dateString);
-  if (registeredWeekAliases.has(alias)) return { alias, url };
-  await db.registerFileURL(alias, url, duckdb.DuckDBDataProtocol.HTTP, true);
-  registeredWeekAliases.add(alias);
-  return { alias, url };
-}
-
-/* ============================================================
-   17. SHADOW QUERIES
-   ============================================================ */
-
-/** Fetches shadow_pct for all terraces at the selected date/hour */
-async function refreshTerraceShadowColors() {
-  if (!db || !conn || !terracesGeojson) return;
-  const selectedDate = dateInput.value;
-  const selectedHour = Number(hourSlider.value);
   try {
-    const { alias } = await ensureWeekRegistered(selectedDate);
-    const representativeDate = getRepresentativeWednesdayDateForSelectedWeek(selectedDate);
-    const sql = `
-      SELECT terraza_id, shadow_pct
-      FROM read_parquet('${alias}')
-      WHERE substr(coalesce(cast(date as varchar), cast(datetime as varchar)), 1, 10) = '${representativeDate}'
-        AND EXTRACT(HOUR FROM datetime) = ${selectedHour}
-    `;
-    const rows = await arrowTableToRows(await conn.query(sql));
-    shadowByTerraceId.clear();
-    for (const row of rows) {
-      const tid = Number(row.terraza_id);
-      if (Number.isFinite(tid)) shadowByTerraceId.set(tid, row.shadow_pct);
-    }
+    const colors = await (initial || loadColors(day,hour));
+    if (day !== dateInput.value || hour !== Number(hourSlider.value)) return;
+    shadowByTerraceId = colors;
+    document.body.dataset.solar = String(shadowByTerraceId.size);
+    document.body.dataset.day = day;
     renderTerracesLayer();
-  } catch (err) {
-    console.error('Error refreshing shadow colors:', err);
+    hideStatus();
+    if (isoWeek(day)===53 && !selectedTerraceId) showStatus('Semana 53 · Se usa la semana 52');
+    return true;
+  } catch (error) {
+    if (day !== dateInput.value || hour !== Number(hourSlider.value)) return false;
+    shadowByTerraceId.clear();
+    renderTerracesLayer();
+    delete document.body.dataset.solar;
+    delete document.body.dataset.day;
+    clearLayer(); updateRing(null); hideStatus(); retry.hidden = false;
+    return false;
   }
 }
 
@@ -1153,7 +1004,6 @@ function getFitPadding() {
 
 /** Loads shadow geometry for the selected terrace at the current date/hour */
 async function loadSelection() {
-  if (!db || !conn) { showStatus('DuckDB-Wasm aún no está cargado', true); return; }
   if (!selectedTerraceId) return;
 
   const selectedDate = dateInput.value;
@@ -1165,23 +1015,15 @@ async function loadSelection() {
     return;
   }
 
+  const id = Number(selectedTerraceId);
   try {
     showStatus('Consultando datos…', false, true);
     noResult.style.display = 'none';
 
-    const { alias } = await ensureWeekRegistered(selectedDate);
-    const representativeDate = getRepresentativeWednesdayDateForSelectedWeek(selectedDate);
-    const sql = `
-      SELECT terraza_id, rotulo, datetime, date, shadow_area_m2, shadow_pct,
-             terrace_area_m2, building_id, geometry
-      FROM read_parquet('${alias}')
-      WHERE terraza_id = ${Number(selectedTerraceId)}
-        AND substr(coalesce(cast(date as varchar), cast(datetime as varchar)), 1, 10) = '${representativeDate}'
-        AND EXTRACT(HOUR FROM datetime) = ${selectedHour}
-      ORDER BY datetime
-    `;
-
-    const rows = await arrowTableToRows(await conn.query(sql));
+    updateRing(getShadowPctForTerrace(id));
+    const weekRows = await loadWeek(selectedDate);
+    if (id !== Number(selectedTerraceId) || selectedDate !== dateInput.value || selectedHour !== Number(hourSlider.value)) return;
+    const rows = weekRows.filter(row => row.terraza_id === id && row.hour === selectedHour);
 
     currentDayFeatures = rows
       .map((row, i) => { try { return rowToFeature(row, i); } catch (e) { console.error(e); return null; } })
@@ -1214,16 +1056,16 @@ async function loadSelection() {
     } catch (e) { console.error(e); }
 
     const raw = currentDayFeatures[0].properties.shadow_pct;
-    const pct = raw !== null && raw !== undefined ? (raw <= 1 ? raw * 100 : raw) : null;
+    const pct = raw !== null && raw !== undefined ? raw : null;
     updateRing(pct);
     hideStatus();
 
   } catch (err) {
+    if (id !== Number(selectedTerraceId) || selectedDate !== dateInput.value || selectedHour !== Number(hourSlider.value)) return;
     clearLayer();
     currentDayFeatures = [];
-    resetSummary();
-    showStatus('Error consultando los datos', true);
-    console.error(err);
+    updateRing(getShadowPctForTerrace(selectedTerraceId));
+    showStatus('No se pudo cargar el polígono de sombra', true);
   }
 }
 
@@ -1231,8 +1073,7 @@ async function loadSelection() {
 function scheduleLoad() {
   clearTimeout(autoLoadTimeout);
   autoLoadTimeout = setTimeout(async () => {
-    await refreshTerraceShadowColors();
-    await loadSelection();
+    if (await refreshTerraceShadowColors()) await loadSelection();
   }, 120);
 }
 
@@ -1306,8 +1147,10 @@ function searchCatalog(query) {
   const terraceStarts   = [], terraceContains   = [];
 
   for (const item of addressCatalog) {
+    if (addressStarts.length >= 12) break;
     if (!item._search_blob.includes(q)) continue;
-    (normalizeText(item.display_label).startsWith(q) ? addressStarts : addressContains).push(item);
+    if (item._search_blob.startsWith(q)) addressStarts.push(item);
+    else if (addressContains.length < 12) addressContains.push(item);
   }
 
   for (const item of rotulosCatalog) {
@@ -1315,7 +1158,7 @@ function searchCatalog(query) {
     (normalizeText(getItemDisplayLabel(item)).startsWith(q) ? terraceStarts : terraceContains).push(item);
   }
 
-  return [...addressStarts, ...addressContains, ...terraceStarts, ...terraceContains].slice(0, 12);
+  return [...terraceStarts.slice(0,5), ...addressStarts, ...terraceStarts.slice(5), ...addressContains, ...terraceContains].slice(0, 12);
 }
 
 function selectSuggestion(index) {
@@ -1345,13 +1188,25 @@ function selectSuggestion(index) {
 
 /* ── Search input listeners ── */
 
+let searchReady;
+function prepareSearch() {
+  if (!searchReady) {
+    searchReady = Promise.all([loadRotulosCatalog(), loadAddressCatalog()]).then(() => {
+      if (!addressCatalog.length || !rotulosCatalog.length) searchReady = null;
+      const query = searchInput.value.trim();
+      if (query && document.activeElement === searchInput) renderAC(searchCatalog(query));
+    });
+  }
+}
 searchInput.addEventListener('input', () => {
+  prepareSearch();
   const query = searchInput.value.trim();
   searchClear.classList.toggle('visible', query.length > 0);
   renderAC(searchCatalog(query));
 });
 
 searchInput.addEventListener('focus', () => {
+  prepareSearch();
   const query = searchInput.value.trim();
   if (query) renderAC(searchCatalog(query));
 });
@@ -1453,20 +1308,28 @@ document.getElementById('mobile-filters-bar')?.addEventListener('scroll', () => 
     resetSummary();
     setSheetState('peek', false);
 
-    await centerMapByApproxLocation();
+    map.setView([40.4168,-3.7038], 15, {animate:false});
     window.addMadridStreets(map);
-    await loadRotulosCatalog();
-    await loadAddressCatalog();
+    // Never block data on IP location, or move the map after user interaction.
+    let untouched = true;
+    map.once('movestart',()=>{ untouched=false; });
+    fetch('https://ipapi.co/json/', {signal: AbortSignal.timeout?.(1800)})
+      .then(res=>res.json()).then(({latitude,longitude})=>{
+        if (untouched && Number.isFinite(latitude) && Number.isFinite(longitude) &&
+            MADRID_BOUNDS.pad(0.15).contains([latitude,longitude])) {
+          map.setView([latitude,longitude],13,{animate:false});
+        }
+      }).catch(()=>{});
+    // Fetch the compact week alongside points; refresh handles failures and retries.
+    const initialHour = Number(hourSlider.value);
+    const initial = loadColors(ymd,initialHour);
+    initial.catch(()=>{}); // observed below after points arrive
     await loadTerracesGeojson();
-    await initDuckDB();
-    await refreshTerraceShadowColors();
-
-    renderTerracesLayer();
+    await refreshTerraceShadowColors(ymd===dateInput.value && initialHour===Number(hourSlider.value) ? initial : null);
     updateLegendPosition();
     updateLegendVisibility();
   } catch (err) {
-    console.error('Boot error:', err);
-  } finally {
-    hideStatus();
+    showStatus('No se pudo iniciar el mapa. Vuelve a abrir la aplicación.',true);
+    console.error(err);
   }
 })();
