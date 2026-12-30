@@ -866,7 +866,9 @@
             </p>
             <ul>
               <li>Las métricas incluyen superficie en sombra y porcentaje de cobertura.</li>
-              <li>Los ficheros se publican en Cloudflare R2 para su acceso directo.</li>
+              <li>El mapa y el ranking utilizan la misma semana ISO de 2025 y la hora local de Madrid. Son estimaciones, no observaciones de la fecha elegida.</li>
+              <li>Si falta la semana 6 se muestra la 5; para la 53 se usa la 52. Ambas aproximaciones se indican en pantalla.</li>
+              <li>Los polígonos de sombra se descargan al elegir una terraza.</li>
               <li>El visor se despliega con GitHub Pages, evitando infraestructura compleja adicional.</li>
             </ul>
           </article>
@@ -955,7 +957,7 @@
         </div>
 
         <div class="footer-note">
-          <strong>Tecnologías utilizadas:</strong> Python para el procesamiento geoespacial, GRASS GIS para la simulación de sombras, GeoParquet para el almacenamiento, Cloudflare R2 para la publicación de resultados, y Leaflet + DuckDB WebAssembly para la consulta interactiva desde navegador.
+          <strong>Tecnologías utilizadas:</strong> Python para el procesamiento geoespacial, GRASS GIS para la simulación de sombras, GeoParquet para el almacenamiento, GitHub Pages para servir los índices y geometrías, y Leaflet para el mapa interactivo.
         </div>
       </div>
     </section>

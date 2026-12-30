@@ -7,7 +7,16 @@ export function isoWeek(day) {
   d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
   return Math.ceil(((d - Date.UTC(d.getUTCFullYear(),0,1))/86400000)/7);
 }
-export const weekOf = day => Math.min(isoWeek(day),52);
+// Use the last available reference when a week is absent (06 and 53).
+export function weekOf(day) {
+  const week=isoWeek(day);
+  return week===6 ? 5 : Math.min(week,52);
+}
+export function reference(day) {
+  const requested=isoWeek(day), actual=weekOf(day);
+  const label=`2025 · sem. ${String(actual).padStart(2,'0')}`;
+  return requested===actual ? `Estimación ${label}` : `Sem. ${requested} sin datos · aprox. ${label}`;
+}
 export function madridNow() {
   const parts = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid',hourCycle:'h23',
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit'}).formatToParts(new Date());
@@ -29,16 +38,6 @@ export async function readWeek(file) {
   }
   return rows;
 }
-let current;
-export function loadWeek(day) {
-  const week = weekOf(day);
-  if (current?.week === week) return current.pending;
-  const pending = fetch(`https://pub-048f4919d8bc472898a82c1bca238348.r2.dev/weekly_parquet/terrace_shadows_2025_W${String(week).padStart(2,'0')}.parquet`)
-    .then(res=>{ if (!res.ok) throw new Error('Semana no disponible'); return res.arrayBuffer(); })
-    .then(readWeek).catch(error=>{ if(current?.pending===pending) current=null; throw error; });
-  current={week,pending};
-  return pending;
-}
 export function rank(rows,start,end) {
   const groups = new Map();
   for (const {terraza_id:id,shadow_pct:p,hour} of rows) {
@@ -53,7 +52,7 @@ export function rank(rows,start,end) {
 }
 // Per hour: uint16 count, then uint16 id + byte (0/100, 254 null, 255 float64).
 // Little endian; no rounding of intermediate shadow values.
-export function decodeHour(buffer, hour) {
+export function decodeHour(buffer, hour, rows) {
   const view = new DataView(buffer);
   if (view.getUint32(0) !== 0x53554e31) throw Error('Índice solar inválido');
   const result = new Map();
@@ -65,14 +64,15 @@ export function decodeHour(buffer, hour) {
       if (![0,100,254,255].includes(tag)) throw Error('Dato solar inválido');
       const pct = tag===255 ? view.getFloat64(offset,true) : tag===254 ? null : tag;
       if (tag===255) offset+=8;
-      if (hour===h) result.set(id,pct);
+      if (rows) rows.push({terraza_id:id,hour:h,shadow_pct:pct});
+      else if (hour===h) result.set(id,pct);
     }
   }
   if (offset!==buffer.byteLength) throw Error('Longitud solar inválida');
   return result;
 }
 let index;
-export async function loadColors(day,hour) {
+async function loadIndex(day, hour, rows) {
   const week = weekOf(day);
   if (index?.week !== week) {
     const pending = fetch(`./solar/${String(week).padStart(2,'0')}.bin`)
@@ -80,10 +80,15 @@ export async function loadColors(day,hour) {
     index = {week,pending};
   }
   const entry = index;
-  try { return decodeHour(await entry.pending,hour); }
-  catch {
+  try { return decodeHour(await entry.pending,hour,rows); }
+  catch (error) {
     if (index===entry) index=null;
-    const rows = await loadWeek(day);
-    return new Map(rows.filter(r=>r.hour===hour).map(r=>[r.terraza_id,r.shadow_pct]));
+    throw error;
   }
+}
+export const loadColors=(day,hour)=>loadIndex(day,hour);
+export async function weeklyRanking(day,start,end) {
+  const rows=[];
+  await loadIndex(day,null,rows);
+  return rank(rows,start,end);
 }

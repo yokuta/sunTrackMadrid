@@ -6,7 +6,7 @@ await mkdir('solar',{recursive:true});
 let total=0;
 for(let n=1;n<=52;n++) {
   const week=String(n).padStart(2,'0');
-  // The upstream snapshot returns 404 for W06. Use the live fallback there.
+  // The upstream snapshot returns 404 for W06. The UI labels W05 as an approximation.
   if(n===6) continue;
   const file=await readFile(`${process.argv[2]}/${week}.parquet`);
   const rows=await readWeek(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
